@@ -434,6 +434,14 @@ exclude: $actor)` only â€” never the actor, outsiders, or client-portal users â€
 
 ## Changelog
 
+- 2026-11-20: **Every bell notification is also pushed.** `AppListenersPushBellNotification`
+  listens to `NotificationSent` on the `database` channel and sends the item's `title` / `body` /
+  `url` to the recipient's push subscriptions (browser and native), through the `PushNotifier`
+  contract. Because a bell item only exists when the user's in-app preference for its category
+  allowed it, push follows the same preferences. Skipped to avoid a double buzz:
+  `StoryPublishHandoffReady` (own push), `PostPublishFailed` for business orgs (own push) and
+  `DailyDigestReady`. Client reviewers cannot subscribe, so they still get none. Never throws.
+  Test: `PushBellNotificationTest`.
 - 2026-11-17: Native push for the Capacitor shell (`mobile.md`). `push_subscriptions.platform`
   (migration `2027_05_02_100000`; `public_key` / `auth_token` now nullable), `FcmPushNotifier`
   bound as the `PushNotifier`, `POST|DELETE /push/devices`, `ForgetPushDeviceOnLogout`, the

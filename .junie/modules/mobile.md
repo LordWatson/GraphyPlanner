@@ -135,6 +135,10 @@ Regenerate icons/splash with `npx @capacitor/assets generate --assetPath native/
 
 ## Changelog
 
+- 2026-11-20: Push now covers every bell notification (approvals, reviews, comments, publishing,
+  invoices, campaigns) via `PushBellNotification` — see `notifications.md`. Firebase: the Google
+  Cloud project `alima-planner-app` exists but Firebase is **not yet added to it** (the account
+  must accept the Firebase terms in the console first), so no real push has been sent.
 - 2026-11-17: Created. Capacitor 8 shell in remote-URL mode (`native/`), native push over FCM
   behind the existing `PushNotifier` contract, camera / gallery picker for media inputs, native
   Story share, app links, icons and splash. Verified: PHP + Vitest suites, `tsc`, lint, guards,
