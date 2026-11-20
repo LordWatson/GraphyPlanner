@@ -15,8 +15,12 @@ export function isNative(): boolean {
     return Capacitor.isNativePlatform();
 }
 
-/** Open a link the OS handed us (a tapped notification, an app link) — this origin only. */
-function open(url: unknown): void {
+/**
+ * Open a link the OS handed us (a tapped notification, an app link). Only its path is used, on
+ * the origin the shell is already on: it can never leave the app, and a link built with a
+ * different hostname (a queue worker's `APP_URL`, www vs apex) still lands on the right page.
+ */
+export function openInApp(url: unknown): void {
     if (typeof url !== 'string' || url === '') {
         return;
     }
@@ -24,9 +28,7 @@ function open(url: unknown): void {
     try {
         const target = new URL(url, window.location.origin);
 
-        if (target.origin === window.location.origin) {
-            window.location.assign(target.href);
-        }
+        window.location.assign(target.pathname + target.search + target.hash);
     } catch {
         // Not a URL — ignore it.
     }
@@ -43,13 +45,13 @@ export function initNativeShell(): void {
     );
 
     void import('@capacitor/app').then(({ App }) =>
-        App.addListener('appUrlOpen', ({ url }) => open(url)),
+        App.addListener('appUrlOpen', ({ url }) => openInApp(url)),
     );
 
     void import('@capacitor/push-notifications').then(({ PushNotifications }) =>
         PushNotifications.addListener(
             'pushNotificationActionPerformed',
-            ({ notification }) => open(notification.data?.url),
+            ({ notification }) => openInApp(notification.data?.url),
         ),
     );
 

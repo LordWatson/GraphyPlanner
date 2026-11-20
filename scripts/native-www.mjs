@@ -3,7 +3,8 @@
 // reloading the fallback itself.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-const url = process.env.CAPACITOR_SERVER_URL || 'https://app.alima.com';
+// Same entry point as `server.url` in capacitor.config.ts: sign-in, not the marketing home page.
+const url = `${(process.env.CAPACITOR_SERVER_URL || 'https://app.alima.com').replace(/\/$/, '')}/login`;
 const html = readFileSync('public/offline.html', 'utf8')
     .replace(
         'location.reload()',

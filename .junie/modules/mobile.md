@@ -135,6 +135,14 @@ Regenerate icons/splash with `npx @capacitor/assets generate --assetPath native/
 
 ## Changelog
 
+- 2026-11-20: **Firebase wired and push verified on Android.** Firebase project
+  `gen-lang-client-0352795134` ("Alima Planner"), Android app `com.alima.app`;
+  `google-services.json` and the service-account key are local only (git-ignored / outside the
+  repo). On the emulator: the toggle shows the permission prompt, the token is stored, a real
+  `PostApprovalDecided` push arrives, tapping it opens the post, and turning reminders off deletes
+  the row. Fixes found there: a tapped link now opens by **path** on the shell's own origin
+  (`openInApp`), and the offline page's "Try again" goes to `/login`. Still open: iOS push, a
+  branded notification icon (Android shows the default dot), a real device.
 - 2026-11-20: Push now covers every bell notification (approvals, reviews, comments, publishing,
   invoices, campaigns) via `PushBellNotification` — see `notifications.md`. Firebase: the Google
   Cloud project `alima-planner-app` exists but Firebase is **not yet added to it** (the account
