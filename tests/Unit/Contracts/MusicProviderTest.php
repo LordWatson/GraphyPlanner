@@ -4,6 +4,7 @@ namespace Tests\Unit\Contracts;
 
 use App\Contracts\MusicProvider;
 use App\Enums\Platform;
+use App\Models\SocialAccount;
 use App\Support\Publishing\MusicTrack;
 use Illuminate\Support\Collection;
 use Tests\TestCase;
@@ -14,7 +15,7 @@ class MusicProviderTest extends TestCase
     {
         $provider = new class implements MusicProvider
         {
-            public function search(string $query, Platform $platform): Collection
+            public function search(string $query, Platform $platform, ?SocialAccount $account = null): Collection
             {
                 return new Collection([
                     new MusicTrack('track-1', $query, null, null, $platform),

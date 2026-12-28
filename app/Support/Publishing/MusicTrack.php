@@ -7,7 +7,7 @@ use App\Enums\Platform;
 /**
  * A single music/sound track returned by a MusicProvider (Step 1.8), mirroring
  * the shape Post::music expects so a selected track's `id` round-trips
- * unchanged into UploadPostAdapter's `audio_id`/`tiktok_music_id` mapping.
+ * unchanged into UploadPostAdapter's `instagram_audio_id`/`tiktok_music_id` mapping.
  */
 final readonly class MusicTrack
 {

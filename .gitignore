@@ -49,3 +49,5 @@ yarn-error.log
 !/android/README.md
 !/android/twa-manifest.json
 !/android/play-listing.md
+
+native

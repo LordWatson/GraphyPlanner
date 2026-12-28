@@ -989,10 +989,13 @@ class UploadPostAdapter implements PublishAdapter
 
         $audioId = $post->music['id'] ?? null;
         $audioName = $post->music['name'] ?? null;
-        if ($audioId) {
-            // A real vendor audio id is available — no need for the audio_name fallback.
-            $fields['audio_id'] = $audioId;
-            $sent[] = 'audio_id';
+        // Library music attaches to Reels only — the vendor fails a Story that carries it
+        // (`instagram_audio_reels_only`), see https://docs.upload-post.com/api/instagram-audio.
+        if ($audioId && ($fields['media_type'] ?? null) === 'REELS') {
+            $fields['instagram_audio_id'] = $audioId;
+            $sent[] = 'instagram_audio_id';
+        } elseif ($audioId) {
+            $skipped[] = 'instagram_audio_id';
         } elseif ($audioName) {
             $fields['audio_name'] = $audioName;
             $sent[] = 'audio_name';

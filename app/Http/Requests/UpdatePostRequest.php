@@ -60,6 +60,10 @@ class UpdatePostRequest extends FormRequest
             'cover_asset_id' => ['nullable', 'integer', Rule::exists('assets', 'id')->where('client_id', $clientId)->whereNull('deleted_at')],
             'thumb_offset_ms' => ['nullable', 'integer', 'min:0', 'max:86400000'],
             'music' => ['nullable', 'array'],
+            'music.id' => ['nullable', 'string', 'max:255'],
+            'music.name' => ['nullable', 'string', 'max:255'],
+            // Rendered as a link / audio source in the editor, so it must be a plain web URL.
+            'music.preview_url' => ['nullable', 'url:http,https', 'max:2048'],
             'location' => ['nullable', 'array'],
             // Instagram only accepts a known Facebook place ID — see config/instagram_locations.php.
             'location.id' => ['nullable', Rule::in(array_column(config('instagram_locations'), 'id'))],

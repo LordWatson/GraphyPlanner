@@ -22,6 +22,9 @@ use Throwable;
  * — the endpoint Upload-Post has no equivalent for (Step 1.8.2's `UploadPostMusicProvider`
  * always returns empty for Instagram). Every other platform (TikTok) is delegated unchanged to
  * the wrapped `UploadPostMusicProvider`, so Step 1.8.2's TikTok behavior is untouched.
+ *
+ * Only orgs that connected Instagram through our own Facebook Login use the Graph call; everyone
+ * else falls back to Upload-Post's own Instagram audio search, which needs no Meta app.
  */
 class MetaGraphMusicProvider implements MusicProvider
 {
@@ -32,37 +35,40 @@ class MetaGraphMusicProvider implements MusicProvider
     /**
      * @return Collection<int, MusicTrack>
      */
-    public function search(string $query, Platform $platform): Collection
+    public function search(string $query, Platform $platform, ?SocialAccount $account = null): Collection
     {
-        if ($platform !== Platform::Instagram) {
-            return $this->uploadPostMusicProvider->search($query, $platform);
-        }
+        $preferred = $account;
+        $account = $platform === Platform::Instagram ? $this->connectedInstagramAccount() : null;
 
-        $account = $this->connectedInstagramAccount();
+        if ($account === null) {
+            return $this->uploadPostMusicProvider->search($query, $platform, $preferred);
+        }
 
         Log::info('Searching Meta Graph API Instagram audio catalog', [
             'social_account_id' => $account->id,
         ]);
 
-        $response = $this->request($account)->get('/ig_audio', [
+        // Without `search_query` Meta returns trending music.
+        $response = $this->request($account)->get('/ig_audio', array_filter([
             'audio_type' => 'music',
             'user_id' => $account->meta_instagram_user_id,
             'search_query' => $query,
-        ]);
+        ]));
 
         $this->assertSuccessful($response, $account, 'search');
 
-        return collect($response->json('data') ?? [])
+        // Meta's Audio API documents the list under `audio`; `data` is the usual Graph envelope.
+        return collect($response->json('audio') ?? $response->json('data') ?? [])
             ->map(fn (array $audio): MusicTrack => $this->toMusicTrack($audio));
     }
 
     public function find(string $id, Platform $platform): ?MusicTrack
     {
-        if ($platform !== Platform::Instagram) {
+        $account = $platform === Platform::Instagram ? $this->connectedInstagramAccount() : null;
+
+        if ($account === null) {
             return $this->uploadPostMusicProvider->find($id, $platform);
         }
-
-        $account = $this->connectedInstagramAccount();
 
         Log::info('Fetching Meta Graph API Instagram audio metadata', [
             'social_account_id' => $account->id,
@@ -95,33 +101,19 @@ class MetaGraphMusicProvider implements MusicProvider
     }
 
     /**
-     * Resolves the current authenticated user's organization the same way
-     * `UploadPostMusicProvider::connectedTikTokAccount()` does, then the connected Instagram
-     * account carrying the Meta audio-access grant from Step 1.9.3. Throws instead of returning
-     * an empty collection so the editor UI can surface an actionable connect prompt (Step 1.9.5)
-     * rather than an unexplained empty result.
+     * The current user's organization's Instagram account carrying the Meta audio-access grant
+     * from Step 1.9.3, or null when there is none (the caller then uses Upload-Post's search).
      */
-    private function connectedInstagramAccount(): SocialAccount
+    private function connectedInstagramAccount(): ?SocialAccount
     {
         $organization = Auth::user()?->organization;
 
-        $account = $organization === null ? null : SocialAccount::query()
+        return $organization === null ? null : SocialAccount::query()
             ->where('org_id', $organization->id)
             ->where('platform', Platform::Instagram)
             ->whereNotNull('meta_access_token')
             ->whereNotNull('meta_instagram_user_id')
             ->first();
-
-        if ($account === null) {
-            Log::warning('Meta Graph API Instagram audio search skipped: no connected Instagram Meta audio access for the current organization');
-
-            throw new MusicProviderUnavailableException(
-                'Connect Instagram via Facebook Login before searching for music.',
-                errorCode: 'meta_not_connected',
-            );
-        }
-
-        return $account;
     }
 
     private function assertSuccessful($response, SocialAccount $account, string $action): void

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Contracts\MusicProvider;
 use App\Enums\AssetSource;
+use App\Enums\ConnectionStatus;
 use App\Enums\Platform;
 use App\Enums\PostStatus;
 use App\Enums\Role;
@@ -13,6 +14,7 @@ use App\Models\BrandBrain;
 use App\Models\Client;
 use App\Models\Organization;
 use App\Models\Post;
+use App\Models\PostTarget;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Support\Publishing\MusicTrack;
@@ -282,6 +284,84 @@ class PostEditorControllerTest extends TestCase
 
         $response->assertOk();
         $response->assertJson(['tracks' => []]);
+    }
+
+    public function test_music_search_uses_the_instagram_account_the_post_is_going_to(): void
+    {
+        $org = Organization::factory()->create();
+        $owner = User::factory()->for($org, 'organization')->role(Role::Owner)->create();
+        $client = Client::factory()->for($org, 'organization')->create();
+        $post = Post::factory()->for($client)->create(['org_id' => $org->id]);
+        // An earlier account of another client must not be picked over the post's own.
+        SocialAccount::factory()->create(['org_id' => $org->id, 'platform' => Platform::Instagram]);
+        $account = SocialAccount::factory()->for($client)->create(['org_id' => $org->id, 'platform' => Platform::Instagram]);
+        PostTarget::factory()->for($post)->create(['social_account_id' => $account->id]);
+
+        $provider = $this->createMock(MusicProvider::class);
+        $provider->expects($this->once())->method('search')
+            ->with('lofi', Platform::Instagram, $this->callback(fn ($given) => $given?->id === $account->id))
+            ->willReturn(collect());
+        $this->app->instance(MusicProvider::class, $provider);
+
+        $this->actingAs($owner)
+            ->getJson(route('posts.music-search', $post).'?query=lofi&platform=instagram')
+            ->assertOk();
+    }
+
+    /** Regression: a post with no saved channel searched through another client's account. */
+    public function test_music_search_falls_back_to_the_posts_clients_connected_account(): void
+    {
+        $org = Organization::factory()->create();
+        $owner = User::factory()->for($org, 'organization')->role(Role::Owner)->create();
+        $client = Client::factory()->for($org, 'organization')->create();
+        $post = Post::factory()->for($client)->create(['org_id' => $org->id]);
+        SocialAccount::factory()->create(['org_id' => $org->id, 'platform' => Platform::Instagram, 'connection_status' => ConnectionStatus::Connected]);
+        $account = SocialAccount::factory()->for($client)->create(['org_id' => $org->id, 'platform' => Platform::Instagram, 'connection_status' => ConnectionStatus::Connected]);
+
+        $provider = $this->createMock(MusicProvider::class);
+        $provider->expects($this->once())->method('search')
+            ->with('', Platform::Instagram, $this->callback(fn ($given) => $given?->id === $account->id))
+            ->willReturn(collect());
+        $this->app->instance(MusicProvider::class, $provider);
+
+        $this->actingAs($owner)
+            ->getJson(route('posts.music-search', $post).'?platform=instagram')
+            ->assertOk();
+    }
+
+    public function test_update_keeps_a_sounds_preview_link_and_rejects_a_non_web_url(): void
+    {
+        $org = Organization::factory()->create();
+        $owner = User::factory()->for($org, 'organization')->role(Role::Owner)->create();
+        $client = Client::factory()->for($org, 'organization')->create();
+        $post = Post::factory()->for($client)->create(['org_id' => $org->id]);
+        $music = ['id' => '411529579281920', 'name' => 'Some Song', 'preview_url' => 'https://www.instagram.com/reels/audio/411529579281920/'];
+
+        $this->actingAs($owner)
+            ->put(route('posts.update', $post), ['master_caption' => 'Caption', 'music' => $music])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($music, $post->fresh()->music);
+
+        $this->actingAs($owner)
+            ->put(route('posts.update', $post), ['master_caption' => 'Caption', 'music' => ['preview_url' => 'javascript:alert(1)'] + $music])
+            ->assertSessionHasErrors('music.preview_url');
+    }
+
+    public function test_music_search_without_a_query_asks_the_provider_for_trending_sounds(): void
+    {
+        $org = Organization::factory()->create();
+        $owner = User::factory()->for($org, 'organization')->role(Role::Owner)->create();
+        $client = Client::factory()->for($org, 'organization')->create();
+        $post = Post::factory()->for($client)->create(['org_id' => $org->id]);
+
+        $provider = $this->createMock(MusicProvider::class);
+        $provider->expects($this->once())->method('search')->with('', Platform::Instagram)->willReturn(collect());
+        $this->app->instance(MusicProvider::class, $provider);
+
+        $this->actingAs($owner)
+            ->getJson(route('posts.music-search', $post).'?query=&platform=instagram')
+            ->assertOk()
+            ->assertJson(['tracks' => []]);
     }
 
     /**

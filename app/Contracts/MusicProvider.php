@@ -3,6 +3,7 @@
 namespace App\Contracts;
 
 use App\Enums\Platform;
+use App\Models\SocialAccount;
 use App\Support\Publishing\MusicTrack;
 use Illuminate\Support\Collection;
 
@@ -15,11 +16,12 @@ use Illuminate\Support\Collection;
 interface MusicProvider
 {
     /**
-     * Search the vendor's sound/track catalog for the given platform.
+     * Search the vendor's sound/track catalog for the given platform. `$account` is the account
+     * the sound is being picked for; without one the provider uses any connected account.
      *
      * @return Collection<int, MusicTrack>
      */
-    public function search(string $query, Platform $platform): Collection;
+    public function search(string $query, Platform $platform, ?SocialAccount $account = null): Collection;
 
     /**
      * Look up a single track by its vendor id for the given platform. Returns

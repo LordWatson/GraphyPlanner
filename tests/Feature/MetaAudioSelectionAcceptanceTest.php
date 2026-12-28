@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Contracts\MusicProvider;
+use App\Enums\AssetType;
 use App\Enums\Platform;
 use App\Enums\Role;
+use App\Models\Asset;
 use App\Models\Client;
 use App\Models\Organization;
 use App\Models\Post;
@@ -30,7 +32,7 @@ class MetaAudioSelectionAcceptanceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_a_selected_instagram_meta_track_round_trips_into_audio_id(): void
+    public function test_a_selected_instagram_meta_track_round_trips_into_instagram_audio_id(): void
     {
         $org = Organization::factory()->create(['upload_post_key' => 'org-secret-key']);
         $owner = User::factory()->for($org, 'organization')->role(Role::Owner)->create();
@@ -44,6 +46,12 @@ class MetaAudioSelectionAcceptanceTest extends TestCase
             'meta_instagram_user_id' => '17841400000000001',
         ]);
         $post = Post::factory()->for($client)->create(['org_id' => $org->id]);
+        // Library music attaches to Reels only, so the post needs a video.
+        $post->assets()->attach(Asset::factory()->create([
+            'client_id' => $client->id,
+            'type' => AssetType::Video,
+            'url' => 'https://cdn.test/reel.mp4',
+        ]));
 
         // Use the real MetaGraphMusicProvider — only the outbound Graph HTTP call is faked.
         $this->app->instance(
@@ -85,17 +93,16 @@ class MetaAudioSelectionAcceptanceTest extends TestCase
 
         Http::fake([
             '*/ig_audio*' => Http::response([], 200),
-            '*/upload_text' => Http::response(['request_id' => 'up-ig-meta'], 200),
+            '*/upload' => Http::response(['request_id' => 'up-ig-meta'], 200),
         ]);
         $post->load('targets', 'assets');
 
         (new UploadPostAdapter)->publish($post, new Collection([$account]));
 
         Http::assertSent(function ($request) {
-            $fields = $request->data();
-
-            return $request->url() === 'https://api.upload-post.com/api/upload_text'
-                && ($fields['audio_id'] ?? null) === 'meta-ig-track-9';
+            return $request->url() === 'https://api.upload-post.com/api/upload'
+                && collect($request->data())->contains(fn ($part) => ($part['name'] ?? null) === 'instagram_audio_id'
+                    && ($part['contents'] ?? null) === 'meta-ig-track-9');
         });
     }
 }

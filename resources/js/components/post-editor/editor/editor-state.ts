@@ -19,6 +19,7 @@ export type EditorState = {
     schedule: ScheduleRows;
     musicId: string;
     musicName: string;
+    musicPreviewUrl: string;
     locationId: string;
     locationName: string;
     mediaFormat: MediaFormat;
@@ -113,6 +114,7 @@ export function initialEditorState(
         ),
         musicId: (post.music?.id as string) ?? '',
         musicName: (post.music?.name as string) ?? '',
+        musicPreviewUrl: (post.music?.preview_url as string) ?? '',
         locationId: (post.location?.id as string) ?? '',
         locationName: (post.location?.name as string) ?? '',
         mediaFormat: { ...post.media_format },

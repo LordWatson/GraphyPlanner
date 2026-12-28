@@ -18,27 +18,27 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * MusicProvider implementation for Upload-Post's sound catalogs (Step 1.8.2). Only TikTok is
- * actually backed by a real vendor endpoint — per the real API reference
- * (https://docs.upload-post.com/api/search-tiktok-music,
- * https://docs.upload-post.com/api/get-tiktok-music), Upload-Post exposes
- * `GET /uploadposts/tiktok/music/{search,trending}`, both scoped to a *connected TikTok profile's*
- * cached commercial-music charts (there is no cross-platform or Instagram sound-library endpoint
- * anywhere in Upload-Post's API — Instagram's own audio search is a separate Meta Graph API
- * endpoint Upload-Post doesn't proxy). Instagram therefore always returns an empty/`null` result
- * here rather than calling the vendor, same as `UploadPostAdapter::applyInstagramFields()` already
- * treats `Post::music` for Instagram as `audio_id`/`audio_name` supplied by hand.
+ * MusicProvider implementation for Upload-Post's sound catalogs (Step 1.8.2), both scoped to a
+ * connected profile of that platform:
+ * - TikTok: `GET /uploadposts/tiktok/music/search` — the cached commercial-music trending charts
+ *   (https://docs.upload-post.com/api/search-tiktok-music).
+ * - Instagram: `GET /uploadposts/instagram/audio` — Instagram's licensed-music library, proxied by
+ *   Upload-Post so no Meta app of our own is needed (https://docs.upload-post.com/api/instagram-audio).
+ *   The returned `audio_id` is what `UploadPostAdapter` sends as `instagram_audio_id` (Reels only).
  *
- * Unlike `UploadPostAdapter`, `MusicProvider::search()`/`find()` (Step 1.8.1) carry no
- * `SocialAccount`/organization parameter, but the vendor's `profile` query param requires a
- * connected TikTok account's username to scope the search — so the org is resolved from the
- * authenticated user the same way every controller in this app resolves it
- * (`$request->user()->organization`, see `.junie/modules/settings.md`), and the profile from that
- * org's first connected TikTok `SocialAccount`. No API key/profile ⇒ an empty/`null` result and a
- * warning log, never a vendor call.
+ * `MusicProvider::search()`/`find()` (Step 1.8.1) carry no `SocialAccount`/organization parameter,
+ * but the vendor's `profile` query param needs a connected account — so the org is resolved from
+ * the authenticated user (`$request->user()->organization`, see `.junie/modules/settings.md`), and
+ * the profile from that org's first connected account on the platform.
  */
 class UploadPostMusicProvider implements MusicProvider
 {
+    /** Vendor search endpoint and the response key holding the tracks, per supported platform. */
+    private const CATALOGS = [
+        'tiktok' => ['path' => '/uploadposts/tiktok/music/search', 'list' => 'tracks', 'label' => 'TikTok'],
+        'instagram' => ['path' => '/uploadposts/instagram/audio', 'list' => 'audio', 'label' => 'Instagram'],
+    ];
+
     public function __construct(
         private readonly ?string $baseUrl = null,
     ) {}
@@ -46,9 +46,9 @@ class UploadPostMusicProvider implements MusicProvider
     /**
      * @return Collection<int, MusicTrack>
      */
-    public function search(string $query, Platform $platform): Collection
+    public function search(string $query, Platform $platform, ?SocialAccount $account = null): Collection
     {
-        if ($platform !== Platform::TikTok) {
+        if (! isset(self::CATALOGS[$platform->value])) {
             Log::info('Upload-Post music search skipped: platform not supported', [
                 'platform' => $platform->value,
             ]);
@@ -56,22 +56,14 @@ class UploadPostMusicProvider implements MusicProvider
             return new Collection;
         }
 
-        $account = $this->connectedTikTokAccount();
-
-        if ($account === null) {
-            Log::warning('Upload-Post music search skipped: no connected TikTok account for the current organization');
-
-            throw new MusicProviderUnavailableException('Connect a TikTok account before searching for music.');
-        }
-
-        $tracks = $this->fetchTracks($account, ['q' => $query]);
-
-        return $tracks->map(fn (array $track): MusicTrack => $this->toMusicTrack($track, $platform));
+        // Both catalogs answer with their trending tracks when `q` is left out.
+        return $this->fetchTracks($platform, $query === '' ? [] : ['q' => $query], $account)
+            ->map(fn (array $track): MusicTrack => $this->toMusicTrack($track, $platform));
     }
 
     public function find(string $id, Platform $platform): ?MusicTrack
     {
-        if ($platform !== Platform::TikTok) {
+        if (! isset(self::CATALOGS[$platform->value])) {
             Log::info('Upload-Post music lookup skipped: platform not supported', [
                 'platform' => $platform->value,
             ]);
@@ -79,52 +71,60 @@ class UploadPostMusicProvider implements MusicProvider
             return null;
         }
 
-        $account = $this->connectedTikTokAccount();
+        // Instagram looks a track up by `audio_id`. TikTok has no "get track by id" endpoint, so
+        // the closest lookup is the cached trending charts `search()` draws from, matched on `id`.
+        $tracks = $this->fetchTracks($platform, $platform === Platform::Instagram ? ['audio_id' => $id] : [])
+            ->map(fn (array $track): MusicTrack => $this->toMusicTrack($track, $platform));
 
-        if ($account === null) {
-            Log::warning('Upload-Post music lookup skipped: no connected TikTok account for the current organization');
-
-            throw new MusicProviderUnavailableException('Connect a TikTok account before searching for music.');
-        }
-
-        // Upload-Post has no "get track by id" endpoint (confirmed against
-        // https://docs.upload-post.com/api/reference) — the closest available lookup is
-        // searching the cached trending charts and matching the vendor's own `id`, the same
-        // catalog `search()` above already draws from.
-        $track = $this->fetchTracks($account, [])->first(fn (array $track): bool => (string) ($track['id'] ?? '') === $id);
-
-        return $track ? $this->toMusicTrack($track, $platform) : null;
+        return $tracks->first(fn (MusicTrack $track): bool => $track->id === $id);
     }
 
     /**
      * @param  array<string, mixed>  $params
      * @return Collection<int, array<string, mixed>>
      */
-    private function fetchTracks(SocialAccount $account, array $params): Collection
+    private function fetchTracks(Platform $platform, array $params, ?SocialAccount $preferred = null): Collection
     {
+        $catalog = self::CATALOGS[$platform->value];
+        $label = $catalog['label'];
+        $account = $preferred?->platform === $platform && $preferred->connection_status === ConnectionStatus::Connected
+            ? $preferred
+            : $this->connectedAccount($platform);
+
+        if ($account === null) {
+            Log::warning('Upload-Post music search skipped: no connected account for the current organization', [
+                'platform' => $platform->value,
+            ]);
+
+            throw new MusicProviderUnavailableException("Connect your {$label} account before searching for music.");
+        }
+
         $username = app(PublishCredentials::class)->profileFor($account);
 
-        Log::info('Searching Upload-Post TikTok music catalog', [
+        Log::info('Searching Upload-Post music catalog', [
+            'platform' => $platform->value,
             'social_account_id' => $account->id,
             'params' => $params,
         ]);
 
         try {
-            $response = $this->client($account)->get('/uploadposts/tiktok/music/search', [
+            $response = $this->client($account)->get($catalog['path'], [
                 'profile' => $username,
                 ...$params,
             ]);
         } catch (Throwable $e) {
             Log::error('Upload-Post music search request failed', [
+                'platform' => $platform->value,
                 'social_account_id' => $account->id,
                 'error' => $e->getMessage(),
             ]);
 
-            throw new MusicProviderUnavailableException('Unable to reach the TikTok music catalog right now.', previous: $e);
+            throw new MusicProviderUnavailableException("Unable to reach the {$label} music catalog right now.", previous: $e);
         }
 
         if (! $response->successful()) {
             Log::warning('Upload-Post music search rejected', [
+                'platform' => $platform->value,
                 'social_account_id' => $account->id,
                 'status' => $response->status(),
                 'body' => $response->body(),
@@ -132,14 +132,17 @@ class UploadPostMusicProvider implements MusicProvider
 
             $vendorMessage = $response->json('message');
 
-            throw new MusicProviderUnavailableException(
-                $vendorMessage && $response->json('error_code') === 'tiktok_reconnect_required'
-                    ? 'Your TikTok connection needs to be re-authenticated before you can search for music.'
-                    : ($vendorMessage ?: 'The TikTok music catalog rejected the request.'),
-            );
+            $errorCode = (string) $response->json('error_code');
+
+            throw new MusicProviderUnavailableException(match (true) {
+                str_ends_with($errorCode, '_reconnect_required') => "Your {$label} connection needs to be re-authenticated before you can search for music.",
+                // The account's profile is not on the Upload-Post account behind this API key.
+                $errorCode === 'profile_not_found' => "This {$label} account isn't linked to your Upload-Post account. Reconnect it from the client's social accounts.",
+                default => $vendorMessage ?: "The {$label} music catalog rejected the request.",
+            });
         }
 
-        return collect($response->json('tracks') ?? []);
+        return collect($response->json($catalog['list']) ?? []);
     }
 
     /**
@@ -148,21 +151,20 @@ class UploadPostMusicProvider implements MusicProvider
     private function toMusicTrack(array $track, Platform $platform): MusicTrack
     {
         return new MusicTrack(
-            id: (string) ($track['id'] ?? ''),
+            id: (string) ($track['audio_id'] ?? $track['id'] ?? ''),
             name: (string) ($track['title'] ?? ''),
-            artist: $track['artist'] ?? null,
-            previewUrl: $track['preview_url'] ?? null,
+            artist: $track['display_artist'] ?? $track['artist'] ?? null,
+            // Instagram: a temporary audio file when Meta gives one, else the audio's Instagram page.
+            previewUrl: $track['preview_url'] ?? $track['download_url'] ?? $track['on_platform_audio_preview_link'] ?? null,
             platform: $platform,
         );
     }
 
     /**
-     * Resolves the current authenticated user's organization the same way every controller in
-     * this app does (`.junie/modules/settings.md`), then its first connected TikTok account —
-     * the vendor's `profile` param must belong to a TikTok account Upload-Post can actually query
-     * charts for.
+     * The current user's organization's first connected account on the platform — the vendor's
+     * `profile` param must belong to an account Upload-Post can query the catalog for.
      */
-    private function connectedTikTokAccount(): ?SocialAccount
+    private function connectedAccount(Platform $platform): ?SocialAccount
     {
         $organization = Auth::user()?->organization;
 
@@ -172,7 +174,7 @@ class UploadPostMusicProvider implements MusicProvider
 
         return SocialAccount::query()
             ->where('org_id', $organization->id)
-            ->where('platform', Platform::TikTok)
+            ->where('platform', $platform)
             ->where('connection_status', ConnectionStatus::Connected)
             ->first();
     }

@@ -96,7 +96,29 @@ class MetaGraphMusicProviderTest extends TestCase
         $this->assertSame('TikTok Track', $results->first()->name);
     }
 
-    public function test_search_throws_a_meta_not_connected_error_when_instagram_is_not_connected(): void
+    public function test_search_falls_back_to_upload_post_when_instagram_has_no_meta_connection(): void
+    {
+        Http::fake([
+            '*/uploadposts/instagram/audio*' => Http::response([
+                'audio' => [['audio_id' => '587784541076604', 'title' => 'Vendor Track']],
+            ], 200),
+        ]);
+
+        $organization = Organization::factory()->create(['upload_post_key' => 'org-secret-key']);
+        $owner = User::factory()->for($organization, 'organization')->role(Role::Owner)->create();
+        SocialAccount::factory()->for($organization, 'organization')->create([
+            'platform' => Platform::Instagram,
+            'connection_status' => ConnectionStatus::Connected,
+        ]);
+        $this->actingAs($owner);
+
+        $results = (new MetaGraphMusicProvider(new UploadPostMusicProvider))->search('lofi', Platform::Instagram);
+
+        $this->assertSame('587784541076604', $results->first()->id);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/ig_audio'));
+    }
+
+    public function test_search_asks_for_an_instagram_account_when_none_is_connected(): void
     {
         Http::fake();
 
@@ -108,7 +130,7 @@ class MetaGraphMusicProviderTest extends TestCase
             (new MetaGraphMusicProvider(new UploadPostMusicProvider))->search('lofi', Platform::Instagram);
             $this->fail('Expected MusicProviderUnavailableException to be thrown.');
         } catch (MusicProviderUnavailableException $e) {
-            $this->assertSame('meta_not_connected', $e->errorCode());
+            $this->assertSame('Connect your Instagram account before searching for music.', $e->getMessage());
         }
 
         Http::assertNothingSent();

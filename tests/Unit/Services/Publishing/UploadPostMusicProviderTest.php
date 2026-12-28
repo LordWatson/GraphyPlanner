@@ -92,10 +92,63 @@ class UploadPostMusicProviderTest extends TestCase
 
         $this->actingOrgWithConnectedTikTok();
 
-        $results = (new UploadPostMusicProvider)->search('lofi', Platform::Instagram);
+        $results = (new UploadPostMusicProvider)->search('lofi', Platform::Facebook);
 
         $this->assertCount(0, $results);
         Http::assertNothingSent();
+    }
+
+    public function test_search_returns_instagram_audio_from_the_vendor(): void
+    {
+        Http::fake([
+            '*/uploadposts/instagram/audio*' => Http::response([
+                'success' => true,
+                'audio' => [
+                    [
+                        'audio_id' => '587784541076604',
+                        'title' => 'Summer Vibes',
+                        'display_artist' => 'DJ Test',
+                        'on_platform_audio_preview_link' => 'https://www.instagram.com/reels/audio/587784541076604/',
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $organization = Organization::factory()->create(['upload_post_key' => 'org-secret-key']);
+        $owner = User::factory()->for($organization, 'organization')->role(Role::Owner)->create();
+        $account = SocialAccount::factory()->for($organization, 'organization')->create([
+            'platform' => Platform::Instagram,
+            'connection_status' => ConnectionStatus::Connected,
+        ]);
+        $this->actingAs($owner);
+
+        $provider = new UploadPostMusicProvider;
+        /** @var MusicTrack $track */
+        $track = $provider->search('summer', Platform::Instagram)->first();
+
+        $this->assertSame('587784541076604', $track->id);
+        $this->assertSame('Summer Vibes', $track->name);
+        $this->assertSame('DJ Test', $track->artist);
+        $this->assertSame('https://www.instagram.com/reels/audio/587784541076604/', $track->previewUrl);
+        $this->assertSame('Summer Vibes', $provider->find('587784541076604', Platform::Instagram)?->name);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/uploadposts/instagram/audio')
+            && $request['profile'] === $account->fresh()->upload_post_profile
+            && ($request['q'] ?? null) === 'summer');
+        Http::assertSent(fn ($request) => ($request['audio_id'] ?? null) === '587784541076604');
+
+        // The account the sound is picked for wins over the org's first connected one.
+        $other = SocialAccount::factory()->for($organization, 'organization')->create([
+            'platform' => Platform::Instagram,
+            'connection_status' => ConnectionStatus::Connected,
+        ]);
+        $provider->search('other', Platform::Instagram, $other);
+        Http::assertSent(fn ($request) => ($request['q'] ?? null) === 'other'
+            && $request['profile'] === $other->fresh()->upload_post_profile);
+
+        // An empty query asks for trending: no `q` is sent.
+        $this->assertCount(1, $provider->search('', Platform::Instagram));
+        Http::assertSent(fn ($request) => ! isset($request['q']) && ! isset($request['audio_id']));
     }
 
     public function test_search_throws_when_no_tiktok_account_is_connected(): void
@@ -155,7 +208,7 @@ class UploadPostMusicProviderTest extends TestCase
 
         $this->actingOrgWithConnectedTikTok();
 
-        $this->assertNull((new UploadPostMusicProvider)->find('anything', Platform::Instagram));
+        $this->assertNull((new UploadPostMusicProvider)->find('anything', Platform::Facebook));
         Http::assertNothingSent();
     }
 
@@ -187,6 +240,23 @@ class UploadPostMusicProviderTest extends TestCase
 
         $this->expectException(MusicProviderUnavailableException::class);
         $this->expectExceptionMessage('Your TikTok connection needs to be re-authenticated before you can search for music.');
+
+        (new UploadPostMusicProvider)->search('lofi', Platform::TikTok);
+    }
+
+    public function test_search_explains_a_profile_that_is_not_on_the_upload_post_account(): void
+    {
+        Http::fake([
+            '*/uploadposts/tiktok/music/search*' => Http::response([
+                'success' => false,
+                'message' => 'Username not associated with any profile',
+                'error_code' => 'profile_not_found',
+            ], 400),
+        ]);
+
+        $this->actingOrgWithConnectedTikTok();
+
+        $this->expectExceptionMessage("This TikTok account isn't linked to your Upload-Post account.");
 
         (new UploadPostMusicProvider)->search('lofi', Platform::TikTok);
     }

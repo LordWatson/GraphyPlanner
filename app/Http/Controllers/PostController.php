@@ -503,7 +503,8 @@ class PostController extends Controller
         $this->authorize('view', $post);
 
         $validated = $request->validate([
-            'query' => ['required', 'string', 'min:1', 'max:200'],
+            // No query asks the vendor for its trending sounds.
+            'query' => ['nullable', 'string', 'max:200'],
             'platform' => ['required', new Enum(Platform::class)],
         ]);
 
@@ -514,7 +515,7 @@ class PostController extends Controller
         }
 
         try {
-            $tracks = $action($validated['query'], $platform);
+            $tracks = $action($validated['query'] ?? '', $platform, $post);
         } catch (MusicProviderUnavailableException $e) {
             // Surface the real reason (no connected account, vendor rejection, etc.) to the
             // editor instead of silently returning an unexplained empty result — see

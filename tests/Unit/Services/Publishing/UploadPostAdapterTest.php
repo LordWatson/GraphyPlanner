@@ -185,7 +185,7 @@ class UploadPostAdapterTest extends TestCase
                 && $fields['location_id'] === ['loc-42']
                 && $fields['media_type'] === ['REELS']
                 && $fields['audio_name'] === ['Some Song']
-                && ! array_key_exists('audio_id', $fields);
+                && ! array_key_exists('instagram_audio_id', $fields);
         });
     }
 

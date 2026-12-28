@@ -104,10 +104,12 @@ export function SettingsSection({
                         }
                         musicId={state.musicId}
                         musicName={state.musicName}
+                        musicPreviewUrl={state.musicPreviewUrl}
                         onChange={(track) =>
                             editor.update({
                                 musicId: track.id,
                                 musicName: track.name,
+                                musicPreviewUrl: track.previewUrl,
                             })
                         }
                     />

@@ -59,8 +59,10 @@ adds a per-platform rollout gate (Instagram feed → Reels → TikTok → Facebo
     - Instagram: `location_id` (`Post::location['id']` — a numeric Facebook Page/Place ID picked in the
       editor from `config/instagram_locations.php`; Upload-Post ignores non-numeric values), `media_type` (`REELS` for a first attached video
       asset, `IMAGE` for image — `STORIES` isn't derivable from any existing field, always skipped), and
-      `audio_id`/`audio_name` (`Post::music['id']`, falling back to `Post::music['name']` only when no
-      real id is set, per spec §7.1).
+      `instagram_audio_id` (`Post::music['id']`, an `audio_id` from Instagram's music library — sent
+      for `media_type=REELS` only, since Upload-Post fails a Story carrying it and music does not
+      attach to photos/carousels; otherwise recorded as skipped) or `audio_name`
+      (`Post::music['name']`, only when no id is set — it just renames the video's own sound).
     - TikTok: `tiktok_music_id` (`Post::music['id']`), `location` (`Post::location['name']`).
     - Every platform (Step 16.13 AI disclosure): `is_ai_generated=true` whenever
       `Post::hasAiGeneratedMedia()` (any attached asset has `assets.is_ai_generated`, i.e. came out
@@ -209,6 +211,28 @@ certificate subject name matches target host name` deep inside Guzzle. A mismatc
   `GET /{version}/{ig-audio-id}` (Get Audio Metadata), returning `null` on a 404. Maps `audio_id` →
   `MusicTrack::id`, `title` → `name`, `display_artist` → `artist`,
   `download_url`/`on_platform_audio_preview_link` → `previewUrl`. The access token is never logged.
+- **Instagram music without a Meta app.** `UploadPostMusicProvider` now searches Instagram too, via
+  Upload-Post's `GET /uploadposts/instagram/audio` (`profile`, `q`; `audio_id` for `find()`), which
+  proxies Meta's Audio API through the org's Upload-Post Instagram connection
+  (https://docs.upload-post.com/api/instagram-audio). `MetaGraphMusicProvider` uses the direct Graph
+  call only when the org has an Instagram account with a Meta grant and otherwise delegates
+  Instagram to `UploadPostMusicProvider` (so `meta_not_connected` is no longer raised). Older
+  Upload-Post Instagram connections answer `instagram_reconnect_required`, surfaced as a
+  "re-authenticate" message. The editor's `MusicField` shows a preview control per result: play/
+  pause when `preview_url` is an audio file (TikTok, or Meta's temporary `download_url`), or a link
+  to the audio's Instagram page when that is all the vendor returns. Trending: `posts.musicSearch`
+  accepts an empty `query`, which the providers send without `q`/`search_query` so the vendor
+  returns its trending sounds; `MusicField` loads them when the search box is focused (and when the
+  platform pill changes) under a "Trending now" label. Which account: `SearchMusicAction` takes the
+  `Post` and passes the post's own target account for the platform (or, for a channel not saved
+  yet, the post's client's most recently connected account) to
+  `MusicProvider::search($query, $platform, ?SocialAccount $account)`; `UploadPostMusicProvider`
+  uses it when connected and only otherwise falls back to the org's first connected account. A
+  vendor `profile_not_found` (the account's profile is not on the Upload-Post account behind the
+  API key) is shown as "This … account isn't linked to your Upload-Post account. Reconnect it…". The picked
+  track's preview link is saved with it (`Post::music['preview_url']`, validated as an http(s) URL
+  alongside `music.id`/`music.name` in `StorePostRequest`/`UpdatePostRequest`), so the selected
+  sound keeps its preview control after saving.
 
 ### Publish pipeline (Steps I-1.2 / I-1.3 / I-1.4)
 
