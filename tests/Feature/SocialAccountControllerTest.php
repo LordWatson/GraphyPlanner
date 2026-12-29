@@ -139,7 +139,7 @@ class SocialAccountControllerTest extends TestCase
     public function test_owner_can_start_the_connect_flow_and_receives_the_vendor_url_as_json(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/abc'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/abc']),
             '*/uploadposts/users' => Http::response(['success' => true], 200),
         ]);
 
@@ -206,6 +206,29 @@ class SocialAccountControllerTest extends TestCase
         $this->assertSame('vendor-profile-123', $account->fresh()->external_profile_id);
         $this->assertSame(ConnectionStatus::Connected, $account->fresh()->connection_status);
         $this->assertNotNull($account->fresh()->connected_at);
+    }
+
+    public function test_a_cancelled_vendor_callback_leaves_the_account_unconnected_and_says_so(): void
+    {
+        $org = Organization::factory()->create();
+        $client = Client::factory()->for($org, 'organization')->create();
+        $account = SocialAccount::factory()->for($client)->create([
+            'org_id' => $org->id,
+            'connection_status' => ConnectionStatus::NotConnected,
+        ]);
+
+        $state = app(ConnectStateStore::class)->issue($account, null, ConnectSocialAccountAction::STATE_FLOW);
+
+        $response = $this->get(route('social-accounts.callback', [
+            'social_account_id' => $account->id,
+            'state' => $state,
+            'connect_status' => 'cancelled',
+        ]));
+
+        $response->assertOk();
+        $response->assertViewHas('connected', false);
+        $response->assertSee('Connection cancelled');
+        $this->assertSame(ConnectionStatus::NotConnected, $account->fresh()->connection_status);
     }
 
     /**

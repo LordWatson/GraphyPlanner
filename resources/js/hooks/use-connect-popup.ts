@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { http } from '@/lib/http';
 
 /**
- * Step M-2.8 — the vendor's hosted connect page, opened in a popup so the current page stays put.
+ * Step M-2.8 — the network's sign-in page, opened in a popup so the current page stays put.
  * `connect(id, url)` POSTs to the given endpoint for a connect URL, sends the popup there, and
  * calls `onDone` when the callback page confirms (`postMessage`, see
  * `resources/views/social-accounts/connected.blade.php`) or the popup closes. Shared by the staff

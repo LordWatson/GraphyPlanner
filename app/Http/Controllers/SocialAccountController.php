@@ -101,13 +101,13 @@ class SocialAccountController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        $adapter->handleCallback($request->query());
+        $connected = $adapter->handleCallback($request->query());
 
         $socialAccount = SocialAccount::query()->withoutOrgScope()->find($payload['social_account_id']);
         $via = $payload['via'] ?? null;
 
         // Step M-2.8: a client connected it themselves — record it and tell the agency.
-        if ($socialAccount !== null && in_array($via, ['invite', 'portal'], true)) {
+        if ($connected && $socialAccount !== null && in_array($via, ['invite', 'portal'], true)) {
             $record(
                 $socialAccount,
                 isset($payload['connect_invite_id']) ? ConnectInvite::query()->withoutOrgScope()->find($payload['connect_invite_id']) : null,
@@ -116,7 +116,9 @@ class SocialAccountController extends Controller
         }
 
         return response()->view('social-accounts.connected', [
-            'connected' => (bool) $socialAccount,
+            'connected' => $connected,
+            'cancelled' => $request->query('connect_status') === 'cancelled',
+            'platform' => $socialAccount?->platform->spec()->label,
             'clientUrl' => match (true) {
                 $socialAccount === null => route('dashboard'),
                 $via === 'invite' => null,

@@ -356,7 +356,7 @@ class UploadPostAdapterTest extends TestCase
     public function test_connect_account_returns_the_vendor_access_url(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/abc'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/abc']),
             '*/uploadposts/users' => Http::response(['success' => true], 200),
         ]);
 
@@ -379,9 +379,9 @@ class UploadPostAdapterTest extends TestCase
                 && $request['username'] === $profile;
         });
         Http::assertSent(function ($request) use ($account, $profile) {
-            return $request->url() === 'https://api.upload-post.com/api/uploadposts/users/generate-jwt'
+            return $request->url() === 'https://api.upload-post.com/api/uploadposts/oauth/'.str_replace('_', '-', $account->platform->spec()->vendor).'/start'
                 && $request->hasHeader('Authorization', 'Apikey org-secret-key')
-                && $request['username'] === $profile
+                && $request['profile'] === $profile
                 && str_contains((string) $request['redirect_url'], (string) $account->id);
         });
     }
@@ -389,7 +389,7 @@ class UploadPostAdapterTest extends TestCase
     public function test_connect_account_creates_the_profile_when_it_does_not_exist_yet(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/abc'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/abc']),
             '*/uploadposts/users' => Http::response(['success' => true, 'message' => 'Profile created'], 201),
         ]);
 
@@ -406,7 +406,7 @@ class UploadPostAdapterTest extends TestCase
     public function test_connect_account_treats_an_already_existing_profile_as_success(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/abc'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/abc']),
             '*/uploadposts/users' => Http::response(['success' => false, 'error' => 'Profile already exists', 'error_code' => 'PROFILE_ALREADY_EXISTS'], 409),
         ]);
 
@@ -428,7 +428,7 @@ class UploadPostAdapterTest extends TestCase
     public function test_connect_account_treats_a_username_already_in_use_as_success(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/abc'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/abc']),
             '*/uploadposts/users' => Http::response(['success' => false, 'message' => 'Username already in use'], 400),
         ]);
 
@@ -469,6 +469,7 @@ class UploadPostAdapterTest extends TestCase
     {
         Http::fake([
             '*/uploadposts/users' => Http::response(['success' => true], 200),
+            '*/uploadposts/oauth/*' => Http::response(['error' => 'Invalid key'], 401),
             '*/uploadposts/users/generate-jwt' => Http::response(['error' => 'Invalid key'], 401),
         ]);
 
@@ -478,6 +479,39 @@ class UploadPostAdapterTest extends TestCase
         $this->expectException(RuntimeException::class);
 
         (new UploadPostAdapter)->connectAccount($account);
+    }
+
+    public function test_connect_account_falls_back_to_the_branded_hosted_page_when_direct_connect_is_unavailable(): void
+    {
+        Http::fake([
+            '*/uploadposts/oauth/*' => Http::response(['success' => false, 'message' => 'Not available'], 404),
+            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/hosted'], 200),
+            '*/uploadposts/users' => Http::response(['success' => true], 200),
+        ]);
+
+        $organization = Organization::factory()->create(['upload_post_key' => 'org-secret-key']);
+        $account = SocialAccount::factory()->for($organization, 'organization')->create(['platform' => Platform::Instagram]);
+
+        $this->assertSame('https://upload-post.test/connect/hosted', (new UploadPostAdapter)->connectAccount($account));
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/generate-jwt')
+            && $request['platforms'] === ['instagram']
+            && str_contains((string) $request['connect_title'], 'Instagram')
+            && $request['show_calendar'] === false
+            && str_contains((string) $request['redirect_url'], (string) $account->id));
+    }
+
+    public function test_handle_callback_leaves_the_account_alone_when_the_user_cancelled(): void
+    {
+        $account = SocialAccount::factory()->create(['connection_status' => ConnectionStatus::NotConnected]);
+
+        $connected = (new UploadPostAdapter)->handleCallback([
+            'social_account_id' => $account->id,
+            'connect_status' => 'cancelled',
+        ]);
+
+        $this->assertFalse($connected);
+        $this->assertSame(ConnectionStatus::NotConnected, $account->fresh()->connection_status);
     }
 
     public function test_handle_callback_persists_the_external_profile_id_and_connects_the_account(): void

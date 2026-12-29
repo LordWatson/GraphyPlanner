@@ -30,11 +30,12 @@ interface PublishAdapter
     /**
      * Handle the vendor's OAuth/connect callback query, persisting whatever
      * external identifiers the vendor returns (e.g. externalProfileId) and
-     * updating the account's connectionStatus.
+     * updating the account's connectionStatus. Returns whether the account ended up connected
+     * (false when the user cancelled, the network refused, or the account is unknown).
      *
      * @param  array<string, mixed>  $query
      */
-    public function handleCallback(array $query): void;
+    public function handleCallback(array $query): bool;
 
     /**
      * Publish (or schedule) a post to the given SocialAccount targets.

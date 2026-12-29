@@ -197,6 +197,18 @@ vendor is wired up yet.
 
 ## Changelog
 
+- 2026-12-29: White-label connect. `UploadPostAdapter::connectAccount()` now asks Upload-Post's
+  Connect API (`POST /uploadposts/oauth/{platform}/start`) for the network's own consent URL, so
+  the popup goes straight to Instagram/TikTok/etc. with no Upload-Post page in between. If that
+  call doesn't return an `authorize_url` it falls back to the hosted `generate-jwt` page, now
+  titled/described/buttoned with the app name and with the calendar hidden.
+  `PublishAdapter::handleCallback()` returns `bool`: a callback with
+  `connect_status=cancelled|error` leaves the account untouched, records no client connection,
+  and the restyled `social-accounts.connected` view (brand colours, logo, platform name) says
+  what happened and stays open instead of auto-closing. Tests: `UploadPostAdapterTest`
+  (direct URL, hosted fallback, cancelled callback), `SocialAccountControllerTest`
+  (cancelled callback).
+
 - 2026-11-12: Bugfix — the health sweep flagged working accounts `token_expired` whenever the
   org-wide `GET /uploadposts/users` call failed (rate limit/outage), and the flag was sticky.
   `health()` now checks the account's own platform slot and returns null when unsure; the sweep

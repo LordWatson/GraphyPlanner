@@ -1126,6 +1126,13 @@ Apikey {org upload_post_key}`, body fields) for LinkedIn (common fields only), I
 
 ## Changelog
 
+- 2026-12-29: White-label connect — `connectAccount()` tries `POST /uploadposts/oauth/{platform}/start`
+  (`profile`, `redirect_url`; vendor slug with `_` → `-`) and returns its `authorize_url`; the
+  `generate-jwt` hosted page described above is now only the fallback (with `connect_title`,
+  `connect_description`, `redirect_button_text`, `show_calendar: false`). `handleCallback()`
+  returns `bool` and ignores callbacks whose `connect_status` isn't `success`. Detail in
+  `social-accounts.md`.
+
 - 2026-11-07: **Security — the publish webhook fails closed.** A delivery for an organization with
   no stored webhook secret was previously accepted unverified (`return true` with a log warning);
   it is now refused with a 401 and a `webhooks.upload_post.secret_missing` ops alert. Signature

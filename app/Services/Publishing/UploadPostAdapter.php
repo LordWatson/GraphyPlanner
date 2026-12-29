@@ -67,18 +67,50 @@ class UploadPostAdapter implements PublishAdapter
 
         Log::info('Requesting Upload-Post connect link', ['social_account_id' => $account->id]);
 
+        $spec = $account->platform->spec();
+        $redirectUrl = route('social-accounts.callback', array_filter([
+            'social_account_id' => $account->id,
+            'state' => $state,
+        ]));
+
+        // White-label path (docs.upload-post.com/api/connect-api): the network's own consent
+        // screen, no vendor-branded page in between. Anything but a usable URL falls through to
+        // the hosted page below, so a plan or platform the Connect API doesn't cover still connects.
         try {
-            $spec = $account->platform->spec();
+            $direct = $this->client($account)->post('/uploadposts/oauth/'.str_replace('_', '-', $spec->vendor).'/start', [
+                'profile' => $username,
+                'redirect_url' => $redirectUrl,
+            ]);
+
+            if ($direct->successful() && filled($direct->json('authorize_url'))) {
+                return (string) $direct->json('authorize_url');
+            }
+
+            Log::warning('Upload-Post direct connect unavailable, using the hosted page', [
+                'social_account_id' => $account->id,
+                'status' => $direct->status(),
+                'body' => $direct->body(),
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Upload-Post direct connect request failed, using the hosted page', [
+                'social_account_id' => $account->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            $app = (string) config('app.name');
             $response = $this->client($account)->post('/uploadposts/users/generate-jwt', array_filter([
                 'username' => $username,
-                'redirect_url' => route('social-accounts.callback', array_filter([
-                    'social_account_id' => $account->id,
-                    'state' => $state,
-                ])),
+                'redirect_url' => $redirectUrl,
+                'connect_title' => "Connect {$spec->label} to {$app}",
+                'connect_description' => "Sign in to {$spec->label} and approve access. You'll come straight back to {$app}.",
+                'redirect_button_text' => "Back to {$app}",
+                'show_calendar' => false,
                 // Step M-2.6: show only this account's network on the hosted page, where the vendor
                 // supports narrowing it (the registry's `hosted_connect`).
                 'platforms' => $spec->hostedConnect ? [$spec->vendor] : null,
-            ]));
+            ], fn (mixed $value): bool => $value !== null));
         } catch (Throwable $e) {
             Log::error('Upload-Post connect request failed', [
                 'social_account_id' => $account->id,
@@ -172,14 +204,14 @@ class UploadPostAdapter implements PublishAdapter
      *
      * @param  array<string, mixed>  $query
      */
-    public function handleCallback(array $query): void
+    public function handleCallback(array $query): bool
     {
         $accountId = $query['social_account_id'] ?? null;
 
         if (! $accountId) {
             Log::warning('Upload-Post callback missing social_account_id', ['query' => $query]);
 
-            return;
+            return false;
         }
 
         $account = SocialAccount::find($accountId);
@@ -187,11 +219,23 @@ class UploadPostAdapter implements PublishAdapter
         if (! $account) {
             Log::warning('Upload-Post callback referenced an unknown social account', ['social_account_id' => $accountId]);
 
-            return;
+            return false;
+        }
+
+        // The direct flow reports `connect_status=success|cancelled|error`; the hosted page sends
+        // none. Only an explicit non-success leaves the account as it was.
+        if (($query['connect_status'] ?? 'success') !== 'success') {
+            Log::info('Upload-Post connect not completed', [
+                'social_account_id' => $accountId,
+                'connect_status' => $query['connect_status'],
+                'error_code' => $query['error_code'] ?? null,
+            ]);
+
+            return false;
         }
 
         $account->update([
-            'external_profile_id' => $query['profile'] ?? $query['username'] ?? $account->external_profile_id,
+            'external_profile_id' => $query['profile'] ?? $query['username'] ?? $account->upload_post_profile ?? $account->external_profile_id,
             'connection_status' => ConnectionStatus::Connected,
             'connected_at' => now(),
             // A reconnect is a fresh, healthy state — clear any stale health failure left behind by
@@ -206,6 +250,8 @@ class UploadPostAdapter implements PublishAdapter
             'social_account_id' => $account->id,
             'external_profile_id' => $account->external_profile_id,
         ]);
+
+        return true;
     }
 
     /**

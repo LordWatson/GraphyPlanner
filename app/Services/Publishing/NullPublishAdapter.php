@@ -31,9 +31,10 @@ class NullPublishAdapter implements PublishAdapter
     /**
      * @param  array<string, mixed>  $query
      */
-    public function handleCallback(array $query): void
+    public function handleCallback(array $query): bool
     {
         // No-op: no vendor to receive a callback from yet.
+        return false;
     }
 
     /**

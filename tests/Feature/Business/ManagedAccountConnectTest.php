@@ -47,7 +47,7 @@ class ManagedAccountConnectTest extends TestCase
     private function fakeVendorConnect(): void
     {
         Http::fake([
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://upload-post.test/connect/xyz'], 200),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://upload-post.test/connect/xyz']),
             '*/uploadposts/users' => Http::response(['success' => true], 200),
         ]);
     }

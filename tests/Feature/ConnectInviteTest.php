@@ -46,7 +46,7 @@ class ConnectInviteTest extends TestCase
         Notification::fake();
         Http::fake([
             '*/uploadposts/users' => Http::response(['success' => true]),
-            '*/uploadposts/users/generate-jwt' => Http::response(['access_url' => 'https://connect.upload-post.test/abc', 'duration' => '48h']),
+            '*/uploadposts/oauth/*' => Http::response(['authorize_url' => 'https://connect.upload-post.test/abc']),
         ]);
 
         $this->org = Organization::factory()->create(['name' => 'Studio North', 'upload_post_key' => 'key']);
@@ -151,7 +151,7 @@ class ConnectInviteTest extends TestCase
         $this->postJson(route('connect.account', [$token, $this->instagram]))
             ->assertOk()
             ->assertJson(['url' => 'https://connect.upload-post.test/abc']);
-        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/generate-jwt') && $request['platforms'] === ['instagram']);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/uploadposts/oauth/instagram/start'));
 
         // A slot the link wasn't issued for, another client's account, another org's account.
         $this->postJson(route('connect.account', [$token, $this->tiktok]))->assertNotFound();
@@ -170,7 +170,7 @@ class ConnectInviteTest extends TestCase
         $this->postJson(route('connect.account', [$token, $this->instagram]))->assertOk();
 
         $redirect = collect(Http::recorded())->map(fn ($pair) => $pair[0])
-            ->first(fn (Request $request) => str_ends_with($request->url(), '/generate-jwt'))['redirect_url'];
+            ->first(fn (Request $request) => str_contains($request->url(), '/uploadposts/oauth/'))['redirect_url'];
         parse_str((string) parse_url($redirect, PHP_URL_QUERY), $query);
 
         $this->get(route('social-accounts.callback', [...$query, 'profile' => 'saffron']))
